@@ -1,0 +1,264 @@
+import pygame
+import sys
+import time
+import random
+from queue import Queue, LifoQueue
+import heapq
+
+pygame.init()
+
+# ---------- WINDOW ----------
+WIDTH = 800
+GRID_HEIGHT = 700
+HEIGHT = 850
+ROWS = 25
+
+WIN = pygame.display.set_mode((WIDTH, HEIGHT))
+pygame.display.set_caption("AI Maze Solver PRO")
+
+CELL = GRID_HEIGHT // ROWS
+
+# ---------- COLORS ----------
+WHITE = (255,255,255)
+BLACK = (0,0,0)
+GREEN = (0,255,0)
+RED = (255,0,0)
+BLUE = (0,0,255)
+YELLOW = (255,255,0)
+GRAY = (200,200,200)
+DARK = (50,50,50)
+
+# ---------- DATA ----------
+grid = [[0 for _ in range(ROWS)] for _ in range(ROWS)]
+start = None
+end = None
+
+font = pygame.font.SysFont("Arial", 20)
+
+stats = {"time":0, "nodes":0, "algo":""}
+
+# ---------- BUTTONS ----------
+buttons = {
+    "Maze": pygame.Rect(20, GRID_HEIGHT + 40, 100, 30),
+    "BFS": pygame.Rect(140, GRID_HEIGHT + 40, 100, 30),
+    "DFS": pygame.Rect(260, GRID_HEIGHT + 40, 100, 30),
+    "A*": pygame.Rect(380, GRID_HEIGHT + 40, 100, 30),
+    "Hill": pygame.Rect(500, GRID_HEIGHT + 40, 100, 30),
+    "Reset": pygame.Rect(620, GRID_HEIGHT + 40, 100, 30),
+}
+
+# ---------- DRAW ----------
+def draw():
+    WIN.fill(WHITE)
+
+    # Grid
+    for i in range(ROWS):
+        for j in range(ROWS):
+            color = WHITE
+            if grid[i][j] == 1:
+                color = BLACK
+            elif grid[i][j] == 2:
+                color = BLUE
+            elif grid[i][j] == 3:
+                color = YELLOW
+
+            pygame.draw.rect(WIN, color, (j*CELL, i*CELL, CELL, CELL))
+            pygame.draw.rect(WIN, GRAY, (j*CELL, i*CELL, CELL, CELL), 1)
+
+    # Start / End
+    if start:
+        pygame.draw.rect(WIN, GREEN, (start[1]*CELL, start[0]*CELL, CELL, CELL))
+    if end:
+        pygame.draw.rect(WIN, RED, (end[1]*CELL, end[0]*CELL, CELL, CELL))
+
+    # Bottom Panel
+    pygame.draw.rect(WIN, DARK, (0, GRID_HEIGHT, WIDTH, HEIGHT - GRID_HEIGHT))
+
+    # Buttons
+    for name, rect in buttons.items():
+        pygame.draw.rect(WIN, GRAY, rect)
+        label = font.render(name, True, (0,0,0))
+        WIN.blit(label, (rect.x+20, rect.y+5))
+
+    # Stats
+    text = font.render(
+        f"{stats['algo']} | Time: {stats['time']:.3f}s | Nodes: {stats['nodes']}",
+        True,
+        (255,255,255)
+    )
+    WIN.blit(text, (10, GRID_HEIGHT+10))
+
+    pygame.display.update()
+
+# ---------- HELPERS ----------
+def get_neighbors(node):
+    x,y = node
+    dirs = [(1,0),(-1,0),(0,1),(0,-1)]
+    res = []
+    for dx,dy in dirs:
+        nx,ny = x+dx,y+dy
+        if 0<=nx<ROWS and 0<=ny<ROWS and grid[nx][ny]!=1:
+            res.append((nx,ny))
+    return res
+
+def reconstruct(parent):
+    cur = end
+    while cur in parent:
+        grid[cur[0]][cur[1]] = 3
+        cur = parent[cur]
+        draw()
+        pygame.time.delay(20)
+
+def clear_search():
+    for i in range(ROWS):
+        for j in range(ROWS):
+            if grid[i][j] in (2,3):
+                grid[i][j] = 0
+
+# ---------- BFS / DFS ----------
+def bfs():
+    run_algo("BFS", Queue())
+
+def dfs():
+    run_algo("DFS", LifoQueue())
+
+def run_algo(name, structure):
+    clear_search()
+    stats["algo"] = name
+    stats["nodes"] = 0
+    start_time = time.time()
+
+    structure.put(start)
+    visited = {start}
+    parent = {}
+
+    while not structure.empty():
+        node = structure.get()
+        stats["nodes"] += 1
+
+        if node == end:
+            break
+
+        for n in get_neighbors(node):
+            if n not in visited:
+                visited.add(n)
+                parent[n] = node
+                structure.put(n)
+                grid[n[0]][n[1]] = 2
+
+        draw()
+
+    reconstruct(parent)
+    stats["time"] = time.time() - start_time
+
+# ---------- A* ----------
+def heuristic(a,b):
+    return abs(a[0]-b[0]) + abs(a[1]-b[1])
+
+def astar():
+    clear_search()
+    stats["algo"] = "A*"
+    stats["nodes"] = 0
+    start_time = time.time()
+
+    open_list = [(0, start)]
+    g = {start:0}
+    parent = {}
+
+    while open_list:
+        _, node = heapq.heappop(open_list)
+        stats["nodes"] += 1
+
+        if node == end:
+            break
+
+        for n in get_neighbors(node):
+            temp = g[node] + 1
+            if n not in g or temp < g[n]:
+                g[n] = temp
+                f = temp + heuristic(n, end)
+                heapq.heappush(open_list, (f, n))
+                parent[n] = node
+                grid[n[0]][n[1]] = 2
+
+        draw()
+
+    reconstruct(parent)
+    stats["time"] = time.time() - start_time
+
+# ---------- HILL CLIMB ----------
+def hill():
+    clear_search()
+    stats["algo"] = "Hill"
+    stats["nodes"] = 0
+    start_time = time.time()
+
+    current = start
+    parent = {}
+
+    while current != end:
+        stats["nodes"] += 1
+        neighbors = get_neighbors(current)
+
+        if not neighbors:
+            break
+
+        next_node = min(neighbors, key=lambda n: heuristic(n,end))
+
+        if heuristic(next_node,end) >= heuristic(current,end):
+            break
+
+        parent[next_node] = current
+        current = next_node
+        grid[current[0]][current[1]] = 2
+        draw()
+
+    reconstruct(parent)
+    stats["time"] = time.time() - start_time
+
+# ---------- MAZE ----------
+def generate_maze():
+    global grid
+    grid = [[1 if random.random()<0.3 else 0 for _ in range(ROWS)] for _ in range(ROWS)]
+
+    if start:
+        grid[start[0]][start[1]] = 0
+    if end:
+        grid[end[0]][end[1]] = 0
+
+# ---------- RESET ----------
+def reset():
+    global grid, start, end
+    grid = [[0]*ROWS for _ in range(ROWS)]
+    start = None
+    end = None
+
+# ---------- MAIN LOOP ----------
+while True:
+    draw()
+
+    for event in pygame.event.get():
+        if event.type == pygame.QUIT:
+            pygame.quit()
+            sys.exit()
+
+        if event.type == pygame.MOUSEBUTTONDOWN:
+            x, y = event.pos
+
+            if y < GRID_HEIGHT:
+                row, col = y//CELL, x//CELL
+                if not start:
+                    start = (row,col)
+                elif not end:
+                    end = (row,col)
+                else:
+                    grid[row][col] = 1
+            else:
+                for name, rect in buttons.items():
+                    if rect.collidepoint(x,y):
+                        if name == "Maze": generate_maze()
+                        elif name == "BFS": bfs()
+                        elif name == "DFS": dfs()
+                        elif name == "A*": astar()
+                        elif name == "Hill": hill()
+                        elif name == "Reset": reset()
